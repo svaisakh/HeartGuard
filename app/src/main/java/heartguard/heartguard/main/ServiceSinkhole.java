@@ -2074,6 +2074,11 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
         lock.readLock().lock();
 
         packet.allowed = false;
+        if (packet.uid != Process.myUid() && rm.isBlockedIp(packet.daddr)) {
+            Log.i(TAG, "Blocking IP " + packet);
+            lock.readLock().unlock();
+            return null;
+        }
         if (rm.getPreferenceFilter(ServiceSinkhole.this)) {
             // https://android.googlesource.com/platform/system/core/+/master/include/private/android_filesystem_config.h
             if (capture_all_traffic && mapUidAllowed.containsKey(packet.uid) && mapUidAllowed.get(packet.uid)) {

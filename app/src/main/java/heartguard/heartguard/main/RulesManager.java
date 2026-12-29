@@ -28,6 +28,8 @@ import com.instacart.library.truetime.TrueTime;
 import org.apache.commons.codec.binary.Base32;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -68,6 +70,7 @@ public class RulesManager {
     private Map<String, Boolean> m_ignoredApps;
     private List<IgnoreRule> m_specificIgnoreRules;
     private List<String> m_blockedDomains;
+    private Set<InetAddress> m_blockedIps = new HashSet<>();
     private List<String> m_dnses;
     private Map<String, FeatureRule> m_featureRules = new HashMap<>();
 
@@ -904,6 +907,7 @@ public class RulesManager {
         Map<String, Boolean> newIgnoredApps = new HashMap<>();
         List<IgnoreRule> newSpecificIgnoreRules = new LinkedList<>();
         List<String> newBlockedDomains = new ArrayList<>();
+        Set<InetAddress> newBlockedIps = new HashSet<>();
         List<String> newDNSes = new ArrayList<>();
         Map<String, FeatureRule> newFeatureRules = new HashMap<>();
 
@@ -948,6 +952,9 @@ public class RulesManager {
             } else if (rule instanceof BlockedDomainRule) {
                 BlockedDomainRule blockedDomainRule = (BlockedDomainRule)rule;
                 newBlockedDomains.add(blockedDomainRule.getDomainName());
+            } else if (rule instanceof BlockedIpRule) {
+                BlockedIpRule blockedIpRule = (BlockedIpRule)rule;
+                newBlockedIps.add(blockedIpRule.getIpAddress());
             } else if (rule instanceof DNSRule) {
                 DNSRule dnsrule = (DNSRule)rule;
                 for (String name : dnsrule.getDomains()) {
@@ -976,6 +983,7 @@ public class RulesManager {
         m_ignoredApps = newIgnoredApps;
         m_specificIgnoreRules = newSpecificIgnoreRules;
         m_blockedDomains = newBlockedDomains;
+        m_blockedIps = newBlockedIps;
         m_dnses = newDNSes;
         m_featureRules = newFeatureRules;
 
@@ -1215,6 +1223,17 @@ public class RulesManager {
         return m_blockedDomains;
     }
 
+    public boolean isBlockedIp(String addr)
+    {
+        if (addr == null || m_blockedIps == null || m_blockedIps.isEmpty())
+            return false;
+        try {
+            return m_blockedIps.contains(InetAddress.getByName(addr));
+        } catch (UnknownHostException ex) {
+            return false;
+        }
+    }
+
     public List<String> getDNSs()
     {
         return m_dnses;
@@ -1351,6 +1370,8 @@ class MyRule {
                 therule = IgnoreRule.parseRule(ruletext);
             } else if (category.equals("blockdomain")) {
                 therule = BlockedDomainRule.parseRule(ruletext);
+            } else if (category.equals("blockip")) {
+                therule = BlockedIpRule.parseRule(ruletext);
             } else if (category.equals("dns")) {
                 therule = DNSRule.parseRule(ruletext);
             }
@@ -2039,6 +2060,80 @@ class BlockedDomainRule extends MyRule {
         results.add("clear_dns");
         return results;
     }
+    public Set<String> getActionsAfterRemove(Context context) {
+        return getActionsAfterAdd(context);
+    }
+}
+
+class BlockedIpRule extends MyRule {
+    private static final Pattern IPV4_PATTERN = Pattern.compile(
+            "^(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)(\\.(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)){3}$");
+    private static final Pattern IPV6_PATTERN = Pattern.compile("^[0-9a-fA-F:]+$");
+
+    private final InetAddress m_ipAddress;
+    private final boolean m_try;
+
+    BlockedIpRule(String ruletext, InetAddress ipAddress, boolean bTry) {
+        super(ruletext, MAJOR_CATEGORY_BLOCK);
+        this.m_ipAddress = ipAddress;
+        this.m_try = bTry;
+    }
+
+    public int getDelayToAdd(Context context, int main_delay) {
+        return 0;
+    }
+
+    public int getDelayToRemove(Context context, int main_delay) {
+        if (m_try && (!RulesManager.getInstance(context).hasFeatureRule(FeatureRule.FEATURE_NAME_NO_TRY)))
+            return 0;
+        return main_delay;
+    }
+
+    public InetAddress getIpAddress() {
+        return m_ipAddress;
+    }
+
+    public static MyRule parseRule(String ruletext) {
+        Pattern p = Pattern.compile("blockip (.+)");
+        Matcher m = p.matcher(ruletext);
+        if (!m.matches())
+            return null;
+        String[] params = m.group(1).trim().split("\\s+");
+        String ipText = null;
+        boolean bTry = false;
+
+        for (String param : params) {
+            if (param.equals("try")) {
+                bTry = true;
+            } else {
+                if (ipText != null)
+                    return null;
+                ipText = param;
+            }
+        }
+
+        if (ipText == null || ipText.isEmpty())
+            return null;
+
+        boolean looksNumeric = IPV4_PATTERN.matcher(ipText).matches() ||
+                (ipText.contains(":") && IPV6_PATTERN.matcher(ipText).matches());
+        if (!looksNumeric)
+            return null;
+
+        try {
+            InetAddress addr = InetAddress.getByName(ipText);
+            return new BlockedIpRule(ruletext, addr, bTry);
+        } catch (UnknownHostException ex) {
+            return null;
+        }
+    }
+
+    public Set<String> getActionsAfterAdd(Context context) {
+        Set<String> results = new HashSet<>();
+        results.add("reload");
+        return results;
+    }
+
     public Set<String> getActionsAfterRemove(Context context) {
         return getActionsAfterAdd(context);
     }
