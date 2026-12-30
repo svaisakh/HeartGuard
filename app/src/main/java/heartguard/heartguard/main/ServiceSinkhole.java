@@ -1367,13 +1367,34 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
                 }
             }
 
-        // Subnet routing
-        if (subnet) {
+        // Subnet routing (also auto-exclude OS Private DNS host so DoT :853 bypasses userspace tun0 proxy)
+        String privateDnsHost = Util.getPrivateDnsSpecifier(ServiceSinkhole.this);
+        List<InetAddress> privateDnsAddrs = new ArrayList<>();
+        if (!TextUtils.isEmpty(privateDnsHost)) {
+            try {
+                Log.i(TAG, "Resolving private dns for bypass=" + privateDnsHost);
+                Collections.addAll(privateDnsAddrs, InetAddress.getAllByName(privateDnsHost));
+            } catch (Throwable ex) {
+                Log.e(TAG, ex.toString());
+            }
+        }
+        boolean hasPrivateDnsV4 = false;
+        for (InetAddress pdns : privateDnsAddrs)
+            if (pdns instanceof Inet4Address)
+                hasPrivateDnsV4 = true;
+
+        if (subnet || hasPrivateDnsV4) {
             // Exclude IP ranges
             List<IPUtil.CIDR> listExclude = new ArrayList<>();
             listExclude.add(new IPUtil.CIDR("127.0.0.0", 8)); // localhost
+            for (InetAddress pdns : privateDnsAddrs) {
+                if (pdns instanceof Inet4Address) {
+                    Log.i(TAG, "Excluding Private DNS v4=" + pdns.getHostAddress());
+                    listExclude.add(new IPUtil.CIDR(pdns.getHostAddress(), 32));
+                }
+            }
 
-            if (tethering && !lan) {
+            if (subnet && tethering && !lan) {
                 // USB tethering 192.168.42.x
                 // Wi-Fi tethering 192.168.43.x
                 listExclude.add(new IPUtil.CIDR("192.168.42.0", 23));
@@ -1383,28 +1404,17 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
                 listExclude.add(new IPUtil.CIDR("192.168.49.0", 24));
             }
 
-            if (lan) {
+            if (subnet && lan) {
                 // https://tools.ietf.org/html/rfc1918
                 listExclude.add(new IPUtil.CIDR("10.0.0.0", 8));
                 listExclude.add(new IPUtil.CIDR("172.16.0.0", 12));
                 listExclude.add(new IPUtil.CIDR("192.168.0.0", 16));
             }
 
-            if (!filter) {
+            if (subnet && !filter) {
                 for (InetAddress dns : getDns(ServiceSinkhole.this))
                     if (dns instanceof Inet4Address)
                         listExclude.add(new IPUtil.CIDR(dns.getHostAddress(), 32));
-
-                String dns_specifier = Util.getPrivateDnsSpecifier(ServiceSinkhole.this);
-                if (!TextUtils.isEmpty(dns_specifier))
-                    try {
-                        Log.i(TAG, "Resolving private dns=" + dns_specifier);
-                        for (InetAddress pdns : InetAddress.getAllByName(dns_specifier))
-                            if (pdns instanceof Inet4Address)
-                                listExclude.add(new IPUtil.CIDR(pdns.getHostAddress(), 32));
-                    } catch (Throwable ex) {
-                        Log.e(TAG, ex.toString());
-                    }
             }
 
             // https://en.wikipedia.org/wiki/Mobile_country_code
@@ -2074,6 +2084,12 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
         lock.readLock().lock();
 
         packet.allowed = false;
+        if (packet.uid == 1051 && packet.protocol == 6 /* TCP */ && packet.dport == 853) {
+            // Allow OS Private DNS (netd/dnsproxyd) DoT traffic unconditionally
+            packet.allowed = true;
+            lock.readLock().unlock();
+            return new Allowed();
+        }
         if (packet.uid != Process.myUid() && rm.isBlockedIp(packet.daddr)) {
             Log.i(TAG, "Blocking IP " + packet);
             lock.readLock().unlock();
