@@ -373,6 +373,9 @@ public class RulesManager {
     public boolean getPreferenceCaptureAllTraffic(Context context) {
         return hasFeatureRule(FeatureRule.FEATURE_NAME_CAPTURE_ALL_TRAFFIC);
     }
+    public boolean getPreferenceDefaultAllow(Context context) {
+        return hasFeatureRule(FeatureRule.FEATURE_NAME_DEFAULT_ALLOW);
+    }
     public boolean getPreferenceAllowLogging(Context context) { return hasFeatureRule(FeatureRule.FEATURE_NAME_ALLOW_LOGGING);}
 
     public boolean getPreferenceNotifyApp(Context context, String packageName)
@@ -1605,6 +1608,7 @@ class FeatureRule extends MyRule {
     public static final String FEATURE_NAME_NO_STATIC_IP = "no_static_ip";
     public static final String FEATURE_NAME_ALLOW_LOGGING = "allow_logging";
     public static final String FEATURE_NAME_NO_TRY = "no_try";
+    public static final String FEATURE_NAME_DEFAULT_ALLOW = "default_allow";
     public static final String[] FEATURE_NAMES = {
             FEATURE_NAME_ENABLED,
             FEATURE_NAME_MANAGE_SYSTEM,
@@ -1613,6 +1617,7 @@ class FeatureRule extends MyRule {
             FEATURE_NAME_NO_STATIC_IP,
             FEATURE_NAME_ALLOW_LOGGING,
             FEATURE_NAME_NO_TRY,
+            FEATURE_NAME_DEFAULT_ALLOW,
     };
     private String m_featurename;
     private enum FeatureType {feature_restrictive, feature_permissive, feature_both};
@@ -1622,7 +1627,8 @@ class FeatureRule extends MyRule {
                                                           FEATURE_NAME_LOCKDOWN,
                                                           FEATURE_NAME_CAPTURE_ALL_TRAFFIC,
                                                           FEATURE_NAME_NO_TRY};
-    private static final String[] permissive_features = {FEATURE_NAME_ALLOW_LOGGING};
+    private static final String[] permissive_features = {FEATURE_NAME_ALLOW_LOGGING,
+                                                         FEATURE_NAME_DEFAULT_ALLOW};
     private static final String[] both_features = {FEATURE_NAME_NO_STATIC_IP};
 
     private static FeatureType getClassificationForName(String featurename) {

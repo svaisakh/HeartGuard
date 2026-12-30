@@ -2095,6 +2095,12 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
             lock.readLock().unlock();
             return null;
         }
+        if (rm.getPreferenceDefaultAllow(ServiceSinkhole.this)) {
+            // Zero-wall mode: allow all apps/traffic except explicit blockip rules above
+            packet.allowed = true;
+            lock.readLock().unlock();
+            return new Allowed();
+        }
         if (rm.getPreferenceFilter(ServiceSinkhole.this)) {
             // https://android.googlesource.com/platform/system/core/+/master/include/private/android_filesystem_config.h
             if (capture_all_traffic && mapUidAllowed.containsKey(packet.uid) && mapUidAllowed.get(packet.uid)) {
