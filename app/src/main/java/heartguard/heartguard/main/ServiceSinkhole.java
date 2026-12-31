@@ -1328,6 +1328,53 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
         }
     }
 
+    private volatile String m_privateDnsHost = null;
+    private volatile List<InetAddress> m_privateDnsAddrs = Collections.emptyList();
+    private volatile boolean m_privateDnsResolving = false;
+
+    private List<InetAddress> getCachedPrivateDnsAddresses(final String host) {
+        if (TextUtils.isEmpty(host)) {
+            m_privateDnsHost = null;
+            m_privateDnsAddrs = Collections.emptyList();
+            return Collections.emptyList();
+        }
+        if (!host.equals(m_privateDnsHost)) {
+            m_privateDnsHost = host;
+            m_privateDnsAddrs = Collections.emptyList();
+        }
+        final List<InetAddress> cached = m_privateDnsAddrs;
+        if (cached.isEmpty() && !m_privateDnsResolving) {
+            m_privateDnsResolving = true;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Log.i(TAG, "Async resolving private dns for bypass=" + host);
+                        InetAddress[] resolved = InetAddress.getAllByName(host);
+                        List<InetAddress> next = new ArrayList<>();
+                        boolean foundV4 = false;
+                        if (resolved != null) {
+                            Collections.addAll(next, resolved);
+                            for (InetAddress addr : resolved)
+                                if (addr instanceof Inet4Address)
+                                    foundV4 = true;
+                        }
+                        if (host.equals(m_privateDnsHost)) {
+                            m_privateDnsAddrs = Collections.unmodifiableList(next);
+                            if (foundV4)
+                                ServiceSinkhole.reload("private dns resolved", ServiceSinkhole.this, false);
+                        }
+                    } catch (Throwable ex) {
+                        Log.e(TAG, "Async private dns resolve failed: " + ex.toString());
+                    } finally {
+                        m_privateDnsResolving = false;
+                    }
+                }
+            }, "HeartGuard pdns-resolve").start();
+        }
+        return cached;
+    }
+
     private Builder getBuilder(List<Rule> listAllowed, List<Rule> listRule) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         boolean subnet = prefs.getBoolean("subnet", false);
@@ -1367,17 +1414,9 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
                 }
             }
 
-        // Subnet routing (also auto-exclude OS Private DNS host so DoT :853 bypasses userspace tun0 proxy)
+        // Subnet routing (also auto-exclude OS Private DNS IPv4 from cache; NEVER call blocking DNS I/O under ServiceSinkhole lock)
         String privateDnsHost = Util.getPrivateDnsSpecifier(ServiceSinkhole.this);
-        List<InetAddress> privateDnsAddrs = new ArrayList<>();
-        if (!TextUtils.isEmpty(privateDnsHost)) {
-            try {
-                Log.i(TAG, "Resolving private dns for bypass=" + privateDnsHost);
-                Collections.addAll(privateDnsAddrs, InetAddress.getAllByName(privateDnsHost));
-            } catch (Throwable ex) {
-                Log.e(TAG, ex.toString());
-            }
-        }
+        List<InetAddress> privateDnsAddrs = getCachedPrivateDnsAddresses(privateDnsHost);
         boolean hasPrivateDnsV4 = false;
         for (InetAddress pdns : privateDnsAddrs)
             if (pdns instanceof Inet4Address)
