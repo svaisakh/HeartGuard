@@ -299,8 +299,17 @@ void handle_ip(const struct arguments *args,
     // Check if allowed
     int allowed = 0;
     struct allowed *redirect = NULL;
+    // HeartGuard change - explicit blockport 53 overrides capture_all_traffic and uid 0 DNS shortcuts
+    if (args->block_port_53 && dport == 53 && (protocol == IPPROTO_UDP || protocol == IPPROTO_TCP)) {
+        jobject objPacket = create_packet(
+                args, version, protocol, flags, source, sport, dest, dport, data, uid, 0);
+        redirect = is_address_allowed(args, objPacket);
+        allowed = (redirect != NULL);
+        if (redirect != NULL && (*redirect->raddr == 0 || redirect->rport == 0))
+            redirect = NULL;
+    }
     // HeartGuard change - when we are capturing all traffic, simply allow DNS traffic and unidentified traffic
-    if (args->capture_all_traffic && dport == 53)
+    else if (args->capture_all_traffic && dport == 53)
         allowed = 1;
     else if (args->capture_all_traffic && uid == -1)
         allowed = 1;

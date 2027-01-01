@@ -204,8 +204,8 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
 
     private native void jni_start(long context, int loglevel);
 
-    // HeartGuard change - pass capture_all_traffic
-    private native void jni_run(long context, int tun, boolean fwd53, boolean capture_all_traffic, int rcode);
+    // HeartGuard change - pass capture_all_traffic and block_port_53
+    private native void jni_run(long context, int tun, boolean fwd53, boolean capture_all_traffic, boolean block_port_53, int rcode);
 
     private native void jni_stop(long context);
 
@@ -1647,9 +1647,11 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
                     @Override
                     public void run() {
                         Log.i(TAG, "Running tunnel context=" + jni_context);
-                        // HeartGuard change - pass capture_all_traffic
-                        boolean capture_all_traffic = RulesManager.getInstance(ServiceSinkhole.this).getPreferenceCaptureAllTraffic(ServiceSinkhole.this);
-                        jni_run(jni_context, vpn.getFd(), mapForward.containsKey(53), capture_all_traffic, rcode);
+                        // HeartGuard change - pass capture_all_traffic and block_port_53
+                        RulesManager rm = RulesManager.getInstance(ServiceSinkhole.this);
+                        boolean capture_all_traffic = rm.getPreferenceCaptureAllTraffic(ServiceSinkhole.this);
+                        boolean block_port_53 = rm.isBlockedPort(53);
+                        jni_run(jni_context, vpn.getFd(), mapForward.containsKey(53), capture_all_traffic, block_port_53, rcode);
                         Log.i(TAG, "Tunnel exited");
                         tunnelThread = null;
                     }
@@ -2131,6 +2133,13 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
         }
         if (packet.uid != Process.myUid() && rm.isBlockedIp(packet.daddr)) {
             Log.i(TAG, "Blocking IP " + packet);
+            lock.readLock().unlock();
+            return null;
+        }
+        if (packet.uid != Process.myUid()
+                && (packet.protocol == 6 /* TCP */ || packet.protocol == 17 /* UDP */)
+                && rm.isBlockedPort(packet.dport)) {
+            Log.i(TAG, "Blocking port " + packet);
             lock.readLock().unlock();
             return null;
         }

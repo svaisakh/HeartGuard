@@ -71,6 +71,7 @@ public class RulesManager {
     private List<IgnoreRule> m_specificIgnoreRules;
     private List<String> m_blockedDomains;
     private Set<InetAddress> m_blockedIps = new HashSet<>();
+    private Set<Integer> m_blockedPorts = new HashSet<>();
     private List<String> m_dnses;
     private Map<String, FeatureRule> m_featureRules = new HashMap<>();
 
@@ -911,6 +912,7 @@ public class RulesManager {
         List<IgnoreRule> newSpecificIgnoreRules = new LinkedList<>();
         List<String> newBlockedDomains = new ArrayList<>();
         Set<InetAddress> newBlockedIps = new HashSet<>();
+        Set<Integer> newBlockedPorts = new HashSet<>();
         List<String> newDNSes = new ArrayList<>();
         Map<String, FeatureRule> newFeatureRules = new HashMap<>();
 
@@ -958,6 +960,9 @@ public class RulesManager {
             } else if (rule instanceof BlockedIpRule) {
                 BlockedIpRule blockedIpRule = (BlockedIpRule)rule;
                 newBlockedIps.add(blockedIpRule.getIpAddress());
+            } else if (rule instanceof BlockedPortRule) {
+                BlockedPortRule blockedPortRule = (BlockedPortRule)rule;
+                newBlockedPorts.add(blockedPortRule.getPort());
             } else if (rule instanceof DNSRule) {
                 DNSRule dnsrule = (DNSRule)rule;
                 for (String name : dnsrule.getDomains()) {
@@ -987,6 +992,7 @@ public class RulesManager {
         m_specificIgnoreRules = newSpecificIgnoreRules;
         m_blockedDomains = newBlockedDomains;
         m_blockedIps = newBlockedIps;
+        m_blockedPorts = newBlockedPorts;
         m_dnses = newDNSes;
         m_featureRules = newFeatureRules;
 
@@ -1237,6 +1243,13 @@ public class RulesManager {
         }
     }
 
+    public boolean isBlockedPort(int port)
+    {
+        if (port <= 0 || m_blockedPorts == null || m_blockedPorts.isEmpty())
+            return false;
+        return m_blockedPorts.contains(port);
+    }
+
     public List<String> getDNSs()
     {
         return m_dnses;
@@ -1375,6 +1388,8 @@ class MyRule {
                 therule = BlockedDomainRule.parseRule(ruletext);
             } else if (category.equals("blockip")) {
                 therule = BlockedIpRule.parseRule(ruletext);
+            } else if (category.equals("blockport")) {
+                therule = BlockedPortRule.parseRule(ruletext);
             } else if (category.equals("dns")) {
                 therule = DNSRule.parseRule(ruletext);
             }
@@ -2132,6 +2147,72 @@ class BlockedIpRule extends MyRule {
         } catch (UnknownHostException ex) {
             return null;
         }
+    }
+
+    public Set<String> getActionsAfterAdd(Context context) {
+        Set<String> results = new HashSet<>();
+        results.add("reload");
+        return results;
+    }
+
+    public Set<String> getActionsAfterRemove(Context context) {
+        return getActionsAfterAdd(context);
+    }
+}
+
+class BlockedPortRule extends MyRule {
+    private static final Pattern PORT_PATTERN = Pattern.compile("^\\d{1,5}$");
+
+    private final int m_port;
+    private final boolean m_try;
+
+    BlockedPortRule(String ruletext, int port, boolean bTry) {
+        super(ruletext, MAJOR_CATEGORY_BLOCK);
+        this.m_port = port;
+        this.m_try = bTry;
+    }
+
+    public int getDelayToAdd(Context context, int main_delay) {
+        return 0;
+    }
+
+    public int getDelayToRemove(Context context, int main_delay) {
+        if (m_try && (!RulesManager.getInstance(context).hasFeatureRule(FeatureRule.FEATURE_NAME_NO_TRY)))
+            return 0;
+        return main_delay;
+    }
+
+    public int getPort() {
+        return m_port;
+    }
+
+    public static MyRule parseRule(String ruletext) {
+        Pattern p = Pattern.compile("blockport (.+)");
+        Matcher m = p.matcher(ruletext);
+        if (!m.matches())
+            return null;
+        String[] params = m.group(1).trim().split("\\s+");
+        String portText = null;
+        boolean bTry = false;
+
+        for (String param : params) {
+            if (param.equals("try")) {
+                bTry = true;
+            } else {
+                if (portText != null)
+                    return null;
+                portText = param;
+            }
+        }
+
+        if (portText == null || !PORT_PATTERN.matcher(portText).matches())
+            return null;
+
+        int port = Integer.parseInt(portText);
+        if (port < 1 || port > 65535)
+            return null;
+
+        return new BlockedPortRule(ruletext, port, bTry);
     }
 
     public Set<String> getActionsAfterAdd(Context context) {

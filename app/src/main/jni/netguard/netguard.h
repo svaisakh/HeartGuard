@@ -89,6 +89,7 @@ struct arguments {
     int tun;
     jboolean fwd53;
     jboolean capture_all_traffic;
+    jboolean block_port_53;
     jint rcode;
     struct context *ctx;
 };
