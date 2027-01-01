@@ -2139,9 +2139,20 @@ public class ServiceSinkhole extends VpnService implements SharedPreferences.OnS
         if (packet.uid != Process.myUid()
                 && (packet.protocol == 6 /* TCP */ || packet.protocol == 17 /* UDP */)
                 && rm.isBlockedPort(packet.dport)) {
-            Log.i(TAG, "Blocking port " + packet);
-            lock.readLock().unlock();
-            return null;
+            // Avoid circular Private DNS bootstrap deadlock when strict hostname mode is active:
+            // allow system/netd (-1, 0, 1051, <10000) port 53 lookups only while PRIVATE_DNS_MODE == "hostname".
+            // When PRIVATE_DNS_MODE is switched off (e.g. OEM "Turn Off" modal), block ALL port 53 unconditionally.
+            boolean allowStrictDnsBootstrap = false;
+            if (packet.dport == 53 && packet.uid < 10000) {
+                String dnsMode = Settings.Global.getString(getContentResolver(), "private_dns_mode");
+                allowStrictDnsBootstrap = "hostname".equals(dnsMode);
+            }
+            if (!allowStrictDnsBootstrap) {
+                Log.i(TAG, "Blocking port " + packet);
+                lock.readLock().unlock();
+                return null;
+            }
+            Log.i(TAG, "Allowing Private DNS bootstrap " + packet);
         }
         if (rm.getPreferenceDefaultAllow(ServiceSinkhole.this)) {
             // Zero-wall mode: allow all apps/traffic except explicit blockip rules above
