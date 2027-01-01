@@ -26,6 +26,19 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "platforms;android-31" "build-tools;31.0.0" "ndk;23.1.7779620" "cmake;3.22.1"
 
+      - name: Restore persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            chmod 600 ~/.android/debug.keystore
+            keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | head -n 5
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 not set; Gradle will generate an ephemeral debug keystore."
+          fi
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 
